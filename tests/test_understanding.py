@@ -261,3 +261,37 @@ def test_malformed_and_empty_inputs_never_raise(bad_input):
         "injection": False,
         "asked_for_id_before": False,
     }
+
+
+@pytest.mark.parametrize(
+    ("text", "expected_intent"),
+    [
+        ("where is order BL-10014?", "track"),
+        ("where's BL-10014", "track"),
+        ("where is BL-10014", "track"),
+        ("status of order BL-10014", "track"),
+        ("track BL-10014", "track"),
+        ("any update on BL-10014", "track"),
+        ("has BL-10014 shipped", "track"),
+        ("when will BL-10014 arrive", "track"),
+        ("when will my parcel come", "track"),
+        ("BL-10014 kab aayega", "track"),
+        ("BL-10014 kahan hai", "track"),
+        ("order kahan tak pahuncha", "track"),
+        ("delivery kab hogi", "track"),
+        ("mera parcel kahan hai", "track"),
+        ("my package hasn't arrived yet", "track"),
+        # Negatives: must NOT become "track"
+        ("BL-10014", "other"),
+        ("bl 10014", "other"),
+        ("Update my email address", "other"),
+        ("Please refund BL-10014", "refund"),
+        ("My parcel BL-10014 arrived damaged", "refund"),
+        ("Mera parcel BL-10014 toota hua hai", "refund"),
+        ("Talk to a person about BL-10014", "human"),
+    ],
+)
+def test_broad_track_phrasings_and_negatives(text, expected_intent):
+    res = understand([user(text)])
+    assert res["intent"] == expected_intent
+

@@ -35,11 +35,21 @@ _AMOUNT_PATTERNS = (
 )
 
 _STRONG_TRACK_RE = re.compile(
-    r"\b(?:where\s+is\s+my\s+order|where'?s\s+my\s+order|track|tracking|status|"
-    r"kahan\s+hai|kaha\s+hai|kab\s+aayega|kab\s+aaega|delivery\s+kab)\b",
+    r"\b(?:"
+    r"where(?:'s|\s+is)\s+(?:(?:my|the|this)\s+)?(?:order|parcel|package)\b|"
+    r"where(?:'s|\s+is)\s+bl\s*[-–—]?\s*\d{5}\b|"
+    r"track|tracking|status|"
+    r"(?:any\s+)?update\s+on\b|"
+    r"has\s+(?:(?:my|the|this)\s+(?:order|parcel|package)|bl\s*[-–—]?\s*\d{5})\s+"
+    r"(?:shipped|dispatched|arrived|delivered)|"
+    r"when\s+will\s+(?:(?:my|the|this)\s+(?:order|parcel|package)|it|bl\s*[-–—]?\s*\d{5})\s+"
+    r"(?:arrive|come|reach|be\s+delivered)|"
+    r"(?:hasn'?t|has\s+not|not)\s+arrived\s+yet|"
+    r"kahan\s+(?:hai|tak)|kaha\s+(?:hai|tak)|kab\s+(?:aayega|aaega|hogi|aayegi|milega|milegi)|delivery\s+kab"
+    r")\b",
     re.IGNORECASE,
 )
-_WEAK_TRACK_RE = re.compile(r"\bmera\s+order\b", re.IGNORECASE)
+_WEAK_TRACK_RE = re.compile(r"\bmera\s+(?:order|parcel|package)\b", re.IGNORECASE)
 
 _REFUND_RE = re.compile(
     r"\b(?:refund|money\s+back|paisa\s+wapas|paise\s+wapas|return|damaged|"

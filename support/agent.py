@@ -11,6 +11,7 @@ from support import llm_helper, merge, policy, replies, understanding
 from support.tools import ToolBox
 
 _REFUND_APPROVAL_REASON = "Customer refund request within policy"
+_LLM_TIMEOUT_SECONDS = 20
 
 
 def _collect_user_text(conversation: list[dict] | None) -> str:
@@ -28,11 +29,22 @@ def _collect_user_text(conversation: list[dict] | None) -> str:
     return "\n".join(parts)
 
 
+def _chat_with_timeout(
+    messages: list[dict],
+    tools: list[dict] | None = None,
+    temperature: float = 0.0,
+) -> dict:
+    """Invoke llm.chat lazily with a short timeout so slow or missing models fail fast."""
+    from llm import chat
+
+    return chat(messages, tools=tools, temperature=temperature, timeout=_LLM_TIMEOUT_SECONDS)
+
+
 def _understand_with_optional_llm(conversation: list[dict] | None) -> dict:
     """Run deterministic rules first and consult the LLM only when intent/ID is missing."""
     rules = understanding.understand(conversation)
     if merge.needs_llm(rules):
-        llm_result = llm_helper.llm_understand(conversation)
+        llm_result = llm_helper.llm_understand(conversation, chat_fn=_chat_with_timeout)
         return merge.merge(rules, llm_result, _collect_user_text(conversation))
     return rules
 
