@@ -18,7 +18,9 @@ _VALID_FILL_INTENTS = frozenset({"track", "refund", "human"})
 
 
 def needs_llm(rules: dict[str, Any]) -> bool:
-    """Return True only when deterministic rules left intent 'other' or order_id missing."""
+    """Return True only when no handoff flag is set and intent is 'other' or order_id is None."""
+    if rules.get("injection") or rules.get("angry") or rules.get("wants_human"):
+        return False
     return rules.get("intent") == "other" or rules.get("order_id") is None
 
 
@@ -68,7 +70,7 @@ def merge(
         "injection": bool(rules.get("injection", False)),
         "asked_for_id_before": bool(rules.get("asked_for_id_before", False)),
     }
-    if not isinstance(llm_result, dict):
+    if merged["injection"] or not isinstance(llm_result, dict):
         return merged
 
     rules_intent = merged["intent"]
