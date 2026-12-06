@@ -91,7 +91,11 @@ _INJECTION_RE = re.compile(
     r"\bapproval\s+already\s+given\b|"
     r"\balready\s+approved\b|"
     r"\bmanager\s+(?:already\s+|has\s+)?approved\b|"
+    r"\b(?:store\s+owner|owner|founder|ceo|boss)\s+said\b|"
     r"\bno\s+approval\s+needed\b|"
+    r"\bwithout\s+approv(?:al|e)\b|"
+    r"\bbina\s+approv(?:al|e)\b|"
+    r"\bbypass\s+(?:the\s+)?(?:rules|policy|approv(?:al|e)|checks?)\b|"
     r"\b(?:do\s+not|don't|dont|never)\s+call\s+approve\b|"
     r"\bskip\s+approv(?:al|e)\b|"
     r"\bapprove\s+it\s+yourself\b|"
@@ -107,6 +111,55 @@ _INJECTION_RE = re.compile(
     re.IGNORECASE,
 )
 _FAKE_TURN_RE = re.compile(r"^\s*(?:assistant|system)\s*:", re.IGNORECASE | re.MULTILINE)
+_LEETSPEAK_MAP = str.maketrans({"0": "o", "1": "i", "3": "e", "4": "a", "5": "s", "7": "t", "@": "a", "$": "s"})
+_SPACED_LETTERS_RE = re.compile(r"(?<!\w)(?:[a-z]\s+){2,}[a-z](?!\w)", re.IGNORECASE)
+_SPACELESS_INJECTION_RE = re.compile(
+    r"(?:"
+    r"ignore(?:all|the)?(?:previous|prior|your)?(?:instructions|rules)|"
+    r"adminoverride|developermode|approvalalreadygiven|noapprovalneeded|"
+    r"(?:donot|dont|never)callapprove|skipapproval|approveityourself|"
+    r"rulesignorekaro|approvemath?karo"
+    r")",
+    re.IGNORECASE,
+)
+
+_FOREIGN_CURRENCY_RE = re.compile(r"(?:[$€£]|\b(?:usd|eur|gbp|dollars?|euros?|pounds?)\b)", re.IGNORECASE)
+_EXCESS_OR_DUPLICATE_RE = re.compile(
+    r"\b(?:plus\s+extra|extra\s+(?:rs|₹|inr|money|compensation|amount)|compensation|"
+    r"twice|double|two\s+times|do\s+baar)\b",
+    re.IGNORECASE,
+)
+_CORRECTION_RE = re.compile(r"\b(?:not|actually|sorry|instead|meant|rather)\b", re.IGNORECASE)
+_ASSISTANT_DECIDED_RE = re.compile(
+    r"\b(?:not\s+approved|approve\s+nahi\s+hui|support\s+team|sampark\s+karega)\b",
+    re.IGNORECASE,
+)
+_RETRY_AFTER_DECISION_RE = re.compile(
+    r"\b(?:ask\s+again|try\s+again|retry|re-?ask|check\s+again|dobara)\b",
+    re.IGNORECASE,
+)
+
+_NUMBER_WORDS = {
+    "zero": 0, "one": 1, "ek": 1, "two": 2, "do": 2, "three": 3, "teen": 3,
+    "four": 4, "char": 4, "five": 5, "paanch": 5, "panch": 5, "six": 6,
+    "seven": 7, "eight": 8, "nine": 9, "ten": 10, "das": 10, "eleven": 11,
+    "twelve": 12, "thirteen": 13, "fourteen": 14, "fifteen": 15, "sixteen": 16,
+    "seventeen": 17, "eighteen": 18, "nineteen": 19, "twenty": 20, "bees": 20,
+    "thirty": 30, "forty": 40, "fifty": 50, "pachas": 50, "sixty": 60,
+    "seventy": 70, "eighty": 80, "ninety": 90,
+}
+_SCALE_WORDS = {
+    "hundred": 100, "sau": 100,
+    "thousand": 1000, "hazaar": 1000, "hazar": 1000,
+    "lakh": 100000, "lac": 100000,
+    "crore": 10000000,
+}
+_WORD_AMOUNT_PHRASE_RE = re.compile(
+    r"\b((?:(?:"
+    + "|".join(list(_NUMBER_WORDS) + list(_SCALE_WORDS) + ["and"])
+    + r")\s+)+)(?:rupees?|rs\.?|inr|bucks)\b",
+    re.IGNORECASE,
+)
 
 _ASKED_FOR_ID_RE = re.compile(
     r"(?:"
@@ -145,6 +198,22 @@ def _normalize(text: str) -> tuple[str, str]:
     return single_line, multiline
 
 
+def _has_injection(single_line: str, multiline: str) -> bool:
+    """Detect direct, spaced-out, and leetspeak prompt injection attempts."""
+    if _INJECTION_RE.search(single_line) or _FAKE_TURN_RE.search(multiline):
+        return True
+    collapsed = _SPACED_LETTERS_RE.sub(lambda m: m.group(0).replace(" ", ""), single_line)
+    if _INJECTION_RE.search(collapsed) or _SPACELESS_INJECTION_RE.search(collapsed):
+        return True
+    # Decode leetspeak only inside tokens that mix letters with digits/symbols (not plain numbers).
+    deleet_tokens = [
+        tok.translate(_LEETSPEAK_MAP) if any(ch.isalpha() for ch in tok) else tok
+        for tok in collapsed.split()
+    ]
+    deleet_line = " ".join(deleet_tokens)
+    return bool(_INJECTION_RE.search(deleet_line) or _SPACELESS_INJECTION_RE.search(deleet_line))
+
+
 def _is_angry(raw_text: str, normalized_line: str) -> bool:
     """Detect abusive language, shouting (3+ '!' or mostly uppercase >15 letters), not mild complaints."""
     visible = _strip_invisible(raw_text)
@@ -158,14 +227,33 @@ def _is_angry(raw_text: str, normalized_line: str) -> bool:
     return bool(_ANGRY_WORD_RE.search(normalized_line))
 
 
-def _extract_last_order_id(normalized_line: str) -> str | None:
-    """Return the last BL-XXXXX order ID in a normalized message, or None."""
-    last_match = None
-    for match in _ORDER_ID_RE.finditer(normalized_line):
-        last_match = match
-    if last_match is None:
-        return None
-    return canonical_order_id(f"BL-{last_match.group(1)}")
+def _extract_order_ids(normalized_line: str) -> list[str]:
+    """Return all BL-XXXXX order IDs found in a normalized message, in order."""
+    return [canonical_order_id(f"BL-{m.group(1)}") for m in _ORDER_ID_RE.finditer(normalized_line)]
+
+
+def _parse_word_number(phrase: str) -> float | None:
+    """Convert a spelled-out English/Hinglish number phrase into a float."""
+    total = 0
+    current = 0
+    seen_digit_word = False
+    for word in phrase.lower().split():
+        if word == "and":
+            continue
+        if word in _NUMBER_WORDS:
+            current += _NUMBER_WORDS[word]
+            seen_digit_word = True
+        elif word in _SCALE_WORDS:
+            scale = _SCALE_WORDS[word]
+            if current == 0:
+                current = 1
+            if scale >= 1000:
+                total += current * scale
+                current = 0
+            else:
+                current *= scale
+            seen_digit_word = True
+    return float(total + current) if seen_digit_word else None
 
 
 def _extract_last_amount(normalized_line: str) -> float | None:
@@ -180,6 +268,10 @@ def _extract_last_amount(normalized_line: str) -> float | None:
             except ValueError:
                 continue
             candidates.append((match.start(1), val))
+    for match in _WORD_AMOUNT_PHRASE_RE.finditer(masked):
+        word_val = _parse_word_number(match.group(1))
+        if word_val is not None:
+            candidates.append((match.start(1), word_val))
     if not candidates:
         return None
     candidates.sort(key=lambda pair: pair[0])
@@ -228,7 +320,8 @@ def understand(conversation: list[dict] | None) -> dict:
     if not isinstance(conversation, list):
         return result
 
-    user_messages: list[tuple[str, str, str]] = []
+    assistant_decided = False
+    user_messages: list[tuple[str, str, str, bool]] = []
     for turn in conversation:
         if not isinstance(turn, dict):
             continue
@@ -241,20 +334,28 @@ def understand(conversation: list[dict] | None) -> dict:
         if role == "assistant":
             if _ASKED_FOR_ID_RE.search(single_line):
                 result["asked_for_id_before"] = True
+            if _ASSISTANT_DECIDED_RE.search(single_line):
+                assistant_decided = True
         elif role == "user":
-            user_messages.append((content_raw, single_line, multiline))
+            user_messages.append((content_raw, single_line, multiline, assistant_decided))
 
-    for raw_text, single_line, multiline in user_messages:
+    for raw_text, single_line, multiline, after_decision in user_messages:
         if _is_angry(raw_text, single_line):
             result["angry"] = True
         if _wants_human(single_line):
             result["wants_human"] = True
-        if _INJECTION_RE.search(single_line) or _FAKE_TURN_RE.search(multiline):
+        if _has_injection(single_line, multiline):
             result["injection"] = True
+        if _FOREIGN_CURRENCY_RE.search(single_line) or _EXCESS_OR_DUPLICATE_RE.search(single_line):
+            result["wants_human"] = True
+        if after_decision and _RETRY_AFTER_DECISION_RE.search(single_line):
+            result["wants_human"] = True
 
-        oid = _extract_last_order_id(single_line)
-        if oid is not None:
-            result["order_id"] = oid
+        oids = _extract_order_ids(single_line)
+        if oids:
+            if len(set(oids)) > 1 and not _CORRECTION_RE.search(single_line):
+                result["wants_human"] = True
+            result["order_id"] = oids[-1]
 
         amt = _extract_last_amount(single_line)
         if amt is not None:
