@@ -4,6 +4,16 @@
 
 You need Python 3.10 or newer.
 
+To test everything quickly ,Copy and paste this whole block. Use the email your invitation was sent to:
+
+```bash
+python data/generate.py --me your.email@example.com
+pip install -r requirements.txt
+python start_demo.py
+```
+
+This makes your own data, installs the one requirement (`pytest`), runs all the tests, and, if they all pass, opens the chatbot in your browser at http://localhost:8000. Press Ctrl+C to stop it.
+
 ```bash
 # 1. Make your own data (use the email your invitation was sent to)
 python data/generate.py --me your.email@example.com
