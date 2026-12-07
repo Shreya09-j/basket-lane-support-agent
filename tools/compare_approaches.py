@@ -280,12 +280,14 @@ def print_report(results: list[dict], rows: list[dict], all_preds: dict[str, lis
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    """Parse CLI options so runs can be capped with --limit during quick checks."""
     parser = argparse.ArgumentParser(description="Compare NLU approaches on labelled support messages.")
     parser.add_argument("--limit", type=int, default=64, help="Use only the first N labelled messages (default: 64).")
     return parser.parse_args(argv)
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Run available NLU approaches on the dataset slice and print metrics and disagreements."""
     args = parse_args(argv)
     limit = max(1, min(args.limit, len(DATASET)))
     rows = DATASET[:limit]
